@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges">
+  <!-- Retro Arcade Pixel Badge Frame -->
+  <rect x="0" y="0" width="16" height="16" fill="#0b0e17" />
+  <rect x="1" y="1" width="14" height="14" fill="#172038" />
+  <rect x="2" y="2" width="12" height="10" fill="#1f2d52" />
+  <rect x="2" y="7" width="12" height="5" fill="#4f3557" />
+  <rect x="2" y="10" width="12" height="2" fill="#9e5347" />
+  <!-- Golden Corner Pixel Rivets & Arcade Accent -->
+  <rect x="1" y="1" width="1" height="1" fill="#F6C453" />
+  <rect x="14" y="1" width="1" height="1" fill="#F6C453" />
+  <rect x="1" y="14" width="1" height="1" fill="#38D399" />
+  <rect x="14" y="14" width="1" height="1" fill="#38D399" />
+  <!-- Cairo Courtyard Floor Trim -->
+  <rect x="2" y="12" width="12" height="2" fill="#121622" />
+  <rect x="3" y="13" width="2" height="1" fill="#38D399" />
+  <rect x="11" y="13" width="2" height="1" fill="#70B5FF" />
+  <!-- Pixel Stars -->
+  <rect x="3" y="3" width="1" height="1" fill="#FFF4CF" />
+  <rect x="12" y="4" width="1" height="1" fill="#70B5FF" />
+  <!-- Golden Cairo Obelisk Spire -->
+  <rect x="7" y="2" width="2" height="1" fill="#FFF4CF" />
+  <rect x="7" y="3" width="1" height="8" fill="#F6C453" />
+  <rect x="8" y="3" width="1" height="8" fill="#C9943D" />
+  <rect x="6" y="10" width="4" height="2" fill="#E3AD48" />
+  <rect x="6" y="10" width="2" height="2" fill="#F6C453" />
+  <rect x="5" y="12" width="6" height="2" fill="#C9943D" />
+  <rect x="5" y="12" width="3" height="1" fill="#F6C453" />
+</svg>

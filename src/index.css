@@ -1,0 +1,388 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    background-color: #0b0e17;
+    color: #f4efe3;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #c9943d #0b0e17;
+  }
+
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: #0b0e17;
+    border-left: 2px solid #1d2436;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: #2f384e;
+    border: 2px solid #0b0e17;
+    border-radius: 0;
+    box-shadow: inset 1px 1px 0 rgba(255, 243, 214, 0.18);
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: #c9943d;
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: #0b0e17;
+  }
+}
+
+@layer utilities {
+  .pixelated {
+    image-rendering: pixelated;
+  }
+
+  .pixel-bezel {
+    border: 2px solid #2f384e;
+    border-radius: 0;
+    background-color: #121622;
+    box-shadow:
+      inset 2px 2px 0 rgba(255, 243, 214, 0.1),
+      inset -2px -2px 0 rgba(5, 7, 13, 0.7),
+      4px 4px 0 #07090f;
+  }
+
+  .pixel-bezel-warm {
+    border: 2px solid #c9943d;
+    border-radius: 0;
+    background-color: #161a27;
+    box-shadow:
+      inset 2px 2px 0 rgba(246, 196, 83, 0.2),
+      inset -2px -2px 0 rgba(7, 9, 15, 0.75),
+      4px 4px 0 #07090f;
+  }
+
+  .pixel-btn {
+    border: 2px solid #39445e;
+    border-radius: 0;
+    background-color: #1a2030;
+    color: #e8e1d1;
+    box-shadow:
+      inset 2px 2px 0 rgba(255, 246, 224, 0.11),
+      inset -2px -2px 0 rgba(6, 8, 14, 0.65),
+      2px 2px 0 #07090f;
+    transition:
+      background-color 90ms steps(2),
+      border-color 90ms steps(2),
+      color 90ms steps(2),
+      transform 60ms linear;
+  }
+
+  .pixel-btn:hover {
+    border-color: #d9a76a;
+    background-color: #232b40;
+    color: #fff8e7;
+  }
+
+  .pixel-btn:active {
+    transform: translate(2px, 2px);
+    box-shadow:
+      inset 2px 2px 0 rgba(6, 8, 14, 0.65),
+      inset -2px -2px 0 rgba(255, 246, 224, 0.08);
+  }
+
+  .pixel-btn:focus-visible {
+    outline: 2px solid #f6c453;
+    outline-offset: 2px;
+  }
+
+  .pixel-btn-active {
+    border: 2px solid #ffe7a3;
+    border-radius: 0;
+    background-color: #f6c453;
+    color: #111521;
+    box-shadow:
+      inset 2px 2px 0 rgba(255, 253, 240, 0.55),
+      inset -2px -2px 0 rgba(163, 102, 20, 0.55),
+      2px 2px 0 #07090f;
+  }
+
+  .pixel-btn-active:hover {
+    border-color: #fff4cf;
+    background-color: #fad06c;
+    color: #0b0e17;
+  }
+
+  .pixel-btn-active:active {
+    transform: translate(2px, 2px);
+    box-shadow: inset 2px 2px 0 rgba(163, 102, 20, 0.45);
+  }
+
+  .pixel-btn-active:focus-visible {
+    outline: 2px solid #fff4cf;
+    outline-offset: 2px;
+  }
+
+  .pixel-led-blink {
+    animation: pixelBlink 1.1s steps(2, start) infinite;
+  }
+
+  .pixel-breathe {
+    animation: pixelBreathe 2.4s steps(4, end) infinite;
+    transform-origin: center bottom;
+    will-change: transform;
+  }
+
+  .pixel-dust-mote {
+    animation-name: dustFloat;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
+    will-change: transform, opacity;
+  }
+
+  .pixel-headlight-blink {
+    animation: headlightBlink 0.28s steps(2, start) infinite;
+    will-change: opacity;
+  }
+
+  .pixel-beacon-pulse {
+    animation: beaconPulse 2.1s ease-in-out infinite;
+    will-change: opacity, transform;
+  }
+
+  .pixel-edge-cue-glow {
+    animation: edgeCuePulse 2.2s ease-in-out infinite;
+    will-change: opacity, transform;
+  }
+
+  .pixel-scanline-sweep {
+    animation: scanlineSweep 0.55s linear infinite;
+    will-change: transform;
+  }
+
+  .pixel-steam-wisp {
+    animation: steamRise 3.2s steps(12, end) infinite;
+    will-change: transform, opacity;
+  }
+
+  .pixel-smoke-plume {
+    animation: smokeDrift 4.4s steps(14, end) infinite;
+    will-change: transform, opacity;
+  }
+
+  .pixel-ember-pulse {
+    animation: emberGlow 3.6s ease-in-out infinite;
+    will-change: opacity, transform;
+  }
+
+  .pixel-water-ripple {
+    animation: waterRipple 1.6s steps(8, end) infinite;
+    will-change: transform, opacity;
+  }
+
+  .pixel-spline-dash {
+    animation: splineFlow 1.2s linear infinite;
+  }
+
+  .pixel-sparkle-pop {
+    animation: sparklePop 1.1s steps(5, end) infinite;
+    will-change: transform, opacity;
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@keyframes pixelBlink {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  56%,
+  100% {
+    opacity: 0.2;
+  }
+}
+
+@keyframes pixelBreathe {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+  50% {
+    transform: translate3d(0, -1px, 0) scaleY(1.018);
+  }
+}
+
+@keyframes dustFloat {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  18% {
+    opacity: 0.85;
+  }
+  82% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(26px, -48px, 0);
+  }
+}
+
+@keyframes headlightBlink {
+  0%,
+  55% {
+    opacity: 0.95;
+  }
+  56%,
+  100% {
+    opacity: 0.3;
+  }
+}
+
+@keyframes beaconPulse {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes edgeCuePulse {
+  0%,
+  100% {
+    opacity: 0.82;
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(3px, 0, 0);
+  }
+}
+
+@keyframes scanlineSweep {
+  0% {
+    transform: translate3d(0, -16px, 0);
+  }
+  100% {
+    transform: translate3d(0, 16px, 0);
+  }
+}
+
+@keyframes steamRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.8);
+  }
+  20% {
+    opacity: 0.78;
+  }
+  60% {
+    opacity: 0.55;
+    transform: translate3d(5px, -24px, 0) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-4px, -54px, 0) scale(1.3);
+  }
+}
+
+@keyframes smokeDrift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.75);
+  }
+  18% {
+    opacity: 0.68;
+  }
+  55% {
+    opacity: 0.48;
+    transform: translate3d(-8px, -32px, 0) scale(1.2);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(12px, -74px, 0) scale(1.55);
+  }
+}
+
+@keyframes emberGlow {
+  0%,
+  100% {
+    opacity: 0.42;
+    transform: scale(0.92);
+  }
+  42% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  65% {
+    opacity: 0.6;
+    transform: scale(0.98);
+  }
+}
+
+@keyframes waterRipple {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.72);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+@keyframes splineFlow {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes sparklePop {
+  0%,
+  100% {
+    opacity: 0.15;
+    transform: scale(0.7);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pixel-breathe,
+  .pixel-dust-mote,
+  .pixel-beacon-pulse,
+  .pixel-edge-cue-glow,
+  .pixel-scanline-sweep,
+  .pixel-steam-wisp,
+  .pixel-smoke-plume,
+  .pixel-ember-pulse,
+  .pixel-water-ripple,
+  .pixel-spline-dash,
+  .pixel-sparkle-pop {
+    animation: none;
+  }
+}

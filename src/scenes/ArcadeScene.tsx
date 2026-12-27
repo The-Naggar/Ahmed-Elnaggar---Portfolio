@@ -1,0 +1,1483 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { BitboyGames } from '../components/arcade/BitboyGames';
+import { ProjectWidget } from '../components/arcade/ProjectWidgets';
+import { InteractPrompt } from '../components/InteractPrompt';
+import { PixelCharacter } from '../components/PixelCharacter';
+import {
+  SceneViewport,
+  type CameraTransform,
+} from '../components/SceneViewport';
+import {
+  PORTFOLIO_DATA,
+  type ArcadeProject,
+  type ArchNodeLayer,
+  type ProjectId,
+  type SkillCategoryId,
+} from '../data/portfolioData';
+import { audioEngine } from '../engine/audioEngine';
+import type { WorldTime } from '../engine/stageFsm';
+import {
+  useStageWalkController,
+  type WalkHotspot,
+} from '../hooks/useStageWalkController';
+import {
+  ArcadeIcon,
+  BusIcon,
+  HomeIcon,
+  TerminalIcon,
+} from '../ui/PixelIcons';
+
+export interface ArcadeSceneProps {
+  /** Active world lighting ('night' default or 'day') */
+  worldTime: WorldTime;
+  /** Enables wireframe debug overlay */
+  showWireframes?: boolean;
+  /** Disables interaction while a stage transition is running */
+  isTransitioning?: boolean;
+  /** Optional externally synced active project id */
+  activeProjectId?: string | null;
+  /** Notifies parent FSM when a cabinet inspector opens or closes */
+  onActiveProjectChange?: (projectId: string | null) => void;
+  /** Triggers shutter transition back to Stage 2 (Smart Village) */
+  onRetreatToSmartVillage: () => void;
+  /** Triggers apartment transition forward to Stage 4 (Home) */
+  onAdvanceToHome: () => void;
+  /** Notified when any detail modal (CRT Inspector or Skills Loadout) opens/closes */
+  onPanelOpenChange?: (open: boolean) => void;
+}
+
+interface CabinetSlot {
+  readonly projectId: ProjectId;
+  readonly code: string;
+  readonly shortLabel: string;
+  readonly leftPercent: number;
+  readonly widthPercent: number;
+  readonly centerX: number;
+  readonly accent: string;
+  readonly glowRgba: string;
+}
+
+// Mapped directly onto the 7 pixel arcade cabinets in arcade-night.webp / arcade-day.webp
+const CABINET_SLOTS: readonly CabinetSlot[] = [
+  {
+    projectId: 'systolic',
+    code: '01',
+    shortLabel: 'SYSTOLIC',
+    leftPercent: 8.0,
+    widthPercent: 11.2,
+    centerX: 13.6,
+    accent: '#5CC8FF',
+    glowRgba: 'rgba(92, 200, 255, 0.85)',
+  },
+  {
+    projectId: 'bitboy',
+    code: '02',
+    shortLabel: 'BITBOY',
+    leftPercent: 20.0,
+    widthPercent: 11.2,
+    centerX: 25.6,
+    accent: '#4ADE80',
+    glowRgba: 'rgba(74, 222, 128, 0.85)',
+  },
+  {
+    projectId: 'tritrack',
+    code: '03',
+    shortLabel: 'TRI-TRACK',
+    leftPercent: 32.0,
+    widthPercent: 11.0,
+    centerX: 37.5,
+    accent: '#F87171',
+    glowRgba: 'rgba(248, 113, 113, 0.85)',
+  },
+  {
+    projectId: 'scheduler',
+    code: '04',
+    shortLabel: 'OS SCHED',
+    leftPercent: 44.3,
+    widthPercent: 11.4,
+    centerX: 50.0,
+    accent: '#F6C453',
+    glowRgba: 'rgba(246, 196, 83, 0.9)',
+  },
+  {
+    projectId: 'cv-signs',
+    code: '05',
+    shortLabel: 'CV SIGNS',
+    leftPercent: 56.8,
+    widthPercent: 11.2,
+    centerX: 62.4,
+    accent: '#2DD4BF',
+    glowRgba: 'rgba(45, 212, 191, 0.85)',
+  },
+  {
+    projectId: 'peerspace',
+    code: '06',
+    shortLabel: 'PEERSPACE',
+    leftPercent: 68.8,
+    widthPercent: 11.2,
+    centerX: 74.4,
+    accent: '#70B5FF',
+    glowRgba: 'rgba(112, 181, 255, 0.85)',
+  },
+  {
+    projectId: 'nile-3d',
+    code: '07',
+    shortLabel: 'NILE 3D',
+    leftPercent: 80.8,
+    widthPercent: 11.2,
+    centerX: 86.4,
+    accent: '#FBBF24',
+    glowRgba: 'rgba(251, 191, 36, 0.85)',
+  },
+] as const;
+
+const ARCH_LAYER_STYLES: Readonly<
+  Record<
+    ArchNodeLayer,
+    { border: string; fill: string; text: string; tag: string }
+  >
+> = {
+  input: {
+    border: '#70B5FF',
+    fill: '#101d33',
+    text: '#bfe0ff',
+    tag: 'INPUT',
+  },
+  control: {
+    border: '#F6C453',
+    fill: '#241d11',
+    text: '#ffe8a8',
+    tag: 'CONTROL',
+  },
+  compute: {
+    border: '#38D399',
+    fill: '#0e241d',
+    text: '#b6f7dc',
+    tag: 'COMPUTE',
+  },
+  memory: {
+    border: '#C084FC',
+    fill: '#1f142e',
+    text: '#e6ccff',
+    tag: 'MEMORY',
+  },
+  output: {
+    border: '#FB923C',
+    fill: '#26170f',
+    text: '#ffd8b5',
+    tag: 'OUTPUT',
+  },
+};
+
+function PixelArrowLeftIcon() {
+  return (
+    <svg
+      width={14}
+      height={14}
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0 pixelated"
+    >
+      <rect x="5" y="7" width="9" height="2" />
+      <rect x="6" y="4" width="2" height="2" />
+      <rect x="4" y="6" width="2" height="4" />
+      <rect x="6" y="10" width="2" height="2" />
+      <rect x="2" y="7" width="2" height="2" />
+    </svg>
+  );
+}
+
+function PixelArrowRightIcon() {
+  return (
+    <svg
+      width={14}
+      height={14}
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0 pixelated"
+    >
+      <rect x="2" y="7" width="9" height="2" />
+      <rect x="8" y="4" width="2" height="2" />
+      <rect x="10" y="6" width="2" height="4" />
+      <rect x="8" y="10" width="2" height="2" />
+      <rect x="12" y="7" width="2" height="2" />
+    </svg>
+  );
+}
+
+function PixelLoadoutIcon() {
+  return (
+    <svg
+      width={16}
+      height={16}
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0 pixelated"
+    >
+      <rect x="3" y="2" width="10" height="2" />
+      <rect x="2" y="4" width="2" height="6" />
+      <rect x="12" y="4" width="2" height="6" />
+      <rect x="4" y="10" width="2" height="2" />
+      <rect x="10" y="10" width="2" height="2" />
+      <rect x="6" y="12" width="4" height="2" />
+      <rect x="7" y="5" width="2" height="5" />
+      <rect x="5" y="7" width="6" height="2" />
+    </svg>
+  );
+}
+
+function PixelExternalLinkIcon() {
+  return (
+    <svg
+      width={14}
+      height={14}
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0 pixelated"
+    >
+      <rect x="8" y="2" width="6" height="2" />
+      <rect x="12" y="4" width="2" height="4" />
+      <rect x="10" y="4" width="2" height="2" />
+      <rect x="8" y="6" width="2" height="2" />
+      <rect x="6" y="8" width="2" height="2" />
+      <rect x="2" y="4" width="4" height="2" />
+      <rect x="2" y="6" width="2" height="8" />
+      <rect x="4" y="12" width="8" height="2" />
+      <rect x="10" y="10" width="2" height="2" />
+    </svg>
+  );
+}
+
+function PixelCodeIcon() {
+  return (
+    <svg
+      width={14}
+      height={14}
+      viewBox="0 0 16 16"
+      fill="currentColor"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+      className="shrink-0 pixelated"
+    >
+      <rect x="4" y="4" width="2" height="2" />
+      <rect x="2" y="6" width="2" height="4" />
+      <rect x="4" y="10" width="2" height="2" />
+      <rect x="10" y="4" width="2" height="2" />
+      <rect x="12" y="6" width="2" height="4" />
+      <rect x="10" y="10" width="2" height="2" />
+      <rect x="7" y="5" width="2" height="6" />
+    </svg>
+  );
+}
+
+function SkillCategoryBadgeIcon({ category }: { category: SkillCategoryId }) {
+  switch (category) {
+    case 'languages':
+      return <PixelCodeIcon />;
+    case 'frontend':
+      return <ArcadeIcon size={14} />;
+    case 'backend-ml':
+      return <TerminalIcon size={14} />;
+    case 'systems-tools':
+      return <PixelLoadoutIcon />;
+  }
+}
+
+function ArchitectureGraph({ project }: { project: ArcadeProject }) {
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFocusedNodeId(null);
+  }, [project.id]);
+
+  const nodeById = new Map(project.archNodes.map((n) => [n.id, n]));
+  const focusedNode = focusedNodeId ? nodeById.get(focusedNodeId) ?? null : null;
+
+  return (
+    <div className="space-y-2.5">
+      <div className="relative bg-[#090d16] border-2 border-[#2a344d] p-2 overflow-hidden">
+        {/* Layer Legend */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-[#1f283e]">
+          <span className="font-pixel text-[8px] text-[#9aa6c1] tracking-wider">
+            SYSTEM DATAFLOW // CLICK NODE TO INSPECT
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {(Object.keys(ARCH_LAYER_STYLES) as ArchNodeLayer[]).map(
+              (layer) => (
+                <span
+                  key={layer}
+                  className="inline-flex items-center gap-1 font-mono text-[10px] text-[#9aa6c1]"
+                >
+                  <span
+                    className="w-2 h-2 shrink-0"
+                    style={{ backgroundColor: ARCH_LAYER_STYLES[layer].border }}
+                  />
+                  {ARCH_LAYER_STYLES[layer].tag}
+                </span>
+              )
+            )}
+          </div>
+        </div>
+
+        <svg
+          viewBox="0 0 640 230"
+          shapeRendering="crispEdges"
+          className="w-full h-auto min-h-[175px] pixelated"
+          role="img"
+          aria-label={`${project.title} architecture diagram`}
+        >
+          {/* Subtle pixel grid background */}
+          <defs>
+            <pattern
+              id={`arch-grid-${project.id}`}
+              width="20"
+              height="20"
+              patternUnits="userSpaceOnUse"
+            >
+              <path
+                d="M 20 0 L 0 0 0 20"
+                fill="none"
+                stroke="#182034"
+                strokeWidth="1"
+              />
+            </pattern>
+          </defs>
+          <rect
+            width="640"
+            height="230"
+            fill={`url(#arch-grid-${project.id})`}
+          />
+
+          {/* Directed Edge Lines (rendered beneath nodes) */}
+          {project.archEdges.map((edge) => {
+            const from = nodeById.get(edge.from);
+            const to = nodeById.get(edge.to);
+            if (!from || !to) return null;
+
+            const x1 = 44 + (from.x / 100) * 548;
+            const y1 = 26 + (from.y / 100) * 172;
+            const x2 = 44 + (to.x / 100) * 548;
+            const y2 = 26 + (to.y / 100) * 172;
+            const mx = (x1 + x2) / 2;
+            const my = (y1 + y2) / 2;
+
+            const isRelated =
+              focusedNodeId === null ||
+              focusedNodeId === edge.from ||
+              focusedNodeId === edge.to;
+
+            return (
+              <g
+                key={`line-${edge.from}-${edge.to}`}
+                opacity={isRelated ? 1 : 0.28}
+              >
+                <line
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke={isRelated && focusedNodeId ? '#F6C453' : '#5b6c94'}
+                  strokeWidth={isRelated && focusedNodeId ? 2.5 : 2}
+                  strokeDasharray={edge.dashed ? '6 4' : undefined}
+                />
+                <rect
+                  x={mx - 2}
+                  y={my - 2}
+                  width="4"
+                  height="4"
+                  fill="#F6C453"
+                />
+              </g>
+            );
+          })}
+
+          {/* Nodes */}
+          {project.archNodes.map((node) => {
+            const cx = 44 + (node.x / 100) * 548;
+            const cy = 26 + (node.y / 100) * 172;
+            const boxW = 114;
+            const boxH = 44;
+            const style = ARCH_LAYER_STYLES[node.layer];
+            const isSelected = focusedNodeId === node.id;
+
+            return (
+              <g
+                key={node.id}
+                onClick={() => {
+                  audioEngine.playSelect();
+                  setFocusedNodeId((prev) =>
+                    prev === node.id ? null : node.id
+                  );
+                }}
+                className="cursor-pointer"
+                role="button"
+                tabIndex={0}
+                aria-label={`Inspect node ${node.label}`}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    audioEngine.playSelect();
+                    setFocusedNodeId((prev) =>
+                      prev === node.id ? null : node.id
+                    );
+                  }
+                }}
+              >
+                <rect
+                  x={cx - boxW / 2 + 3}
+                  y={cy - boxH / 2 + 3}
+                  width={boxW}
+                  height={boxH}
+                  fill="#05070d"
+                />
+                <rect
+                  x={cx - boxW / 2}
+                  y={cy - boxH / 2}
+                  width={boxW}
+                  height={boxH}
+                  fill={style.fill}
+                  stroke={isSelected ? '#FFF4CF' : style.border}
+                  strokeWidth={isSelected ? 3 : 2}
+                />
+                <rect
+                  x={cx - boxW / 2}
+                  y={cy - boxH / 2}
+                  width={boxW}
+                  height={4}
+                  fill={style.border}
+                />
+                <text
+                  x={cx}
+                  y={cy - 1}
+                  textAnchor="middle"
+                  fill="#fff8e7"
+                  fontSize="10"
+                  fontWeight="700"
+                  fontFamily="monospace"
+                >
+                  {node.label}
+                </text>
+                {node.sublabel ? (
+                  <text
+                    x={cx}
+                    y={cy + 13}
+                    textAnchor="middle"
+                    fill={style.text}
+                    fontSize="8.5"
+                    fontFamily="monospace"
+                  >
+                    {node.sublabel}
+                  </text>
+                ) : null}
+              </g>
+            );
+          })}
+
+          {/* Edge Labels (rendered on top of nodes with slight offset to prevent occlusion) */}
+          <g className="pointer-events-none">
+            {project.archEdges.map((edge) => {
+              if (!edge.label) return null;
+              const from = nodeById.get(edge.from);
+              const to = nodeById.get(edge.to);
+              if (!from || !to) return null;
+
+              const x1 = 44 + (from.x / 100) * 548;
+              const y1 = 26 + (from.y / 100) * 172;
+              const x2 = 44 + (to.x / 100) * 548;
+              const y2 = 26 + (to.y / 100) * 172;
+              const mx = (x1 + x2) / 2;
+              const my = (y1 + y2) / 2;
+
+              const isSteepDownRight = x2 - x1 > 10 && y2 - y1 > 35;
+              const labelX = isSteepDownRight ? mx + 30 : mx;
+              const labelY = isSteepDownRight ? my - 2 : my - 10;
+              const pillW = edge.label.length * 6.2 + 10;
+
+              const isRelated =
+                focusedNodeId === null ||
+                focusedNodeId === edge.from ||
+                focusedNodeId === edge.to;
+
+              return (
+                <g
+                  key={`label-${edge.from}-${edge.to}`}
+                  opacity={isRelated ? 1 : 0.35}
+                >
+                  <rect
+                    x={labelX - pillW / 2}
+                    y={labelY - 8}
+                    width={pillW}
+                    height="15"
+                    fill="#0b0f1b"
+                    stroke={
+                      isRelated && focusedNodeId ? '#F6C453' : '#354366'
+                    }
+                    strokeWidth="1.2"
+                  />
+                  <text
+                    x={labelX}
+                    y={labelY + 2.5}
+                    textAnchor="middle"
+                    fill="#dce5f7"
+                    fontSize="9"
+                    fontFamily="monospace"
+                  >
+                    {edge.label}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        </svg>
+
+        {/* Mobile Touch-Friendly Architecture Node Selector (min-h-[44px]) */}
+        <div className="sm:hidden mt-2 pt-2 border-t border-[#1f283e] grid grid-cols-2 gap-1.5">
+          {project.archNodes.map((node) => {
+            const style = ARCH_LAYER_STYLES[node.layer];
+            const isSelected = focusedNodeId === node.id;
+            return (
+              <button
+                key={node.id}
+                type="button"
+                onClick={() => {
+                  audioEngine.playSelect();
+                  setFocusedNodeId((prev) =>
+                    prev === node.id ? null : node.id
+                  );
+                }}
+                className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 border-2 text-left flex flex-col justify-center cursor-pointer"
+                style={{
+                  backgroundColor: style.fill,
+                  borderColor: isSelected ? '#FFF4CF' : style.border,
+                }}
+              >
+                <span className="font-mono text-[10px] font-bold text-[#fff8e7] leading-tight">
+                  {node.label}
+                </span>
+                {node.sublabel ? (
+                  <span
+                    className="font-mono text-[9px] leading-tight"
+                    style={{ color: style.text }}
+                  >
+                    {node.sublabel}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {focusedNode ? (
+          <div className="mt-2 pt-2 border-t border-[#1f283e] flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
+            <div className="flex items-center gap-2">
+              <span
+                className="px-1.5 py-0.5 font-pixel text-[8px] text-[#111521]"
+                style={{
+                  backgroundColor: ARCH_LAYER_STYLES[focusedNode.layer].border,
+                }}
+              >
+                {ARCH_LAYER_STYLES[focusedNode.layer].tag}
+              </span>
+              <span className="text-[#fff8e7] font-semibold">
+                {focusedNode.label}
+              </span>
+              {focusedNode.sublabel ? (
+                <span className="text-[#9aa6c1]">
+                  ({focusedNode.sublabel})
+                </span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => setFocusedNodeId(null)}
+              className="pixel-btn min-h-[44px] min-w-[44px] px-3 py-1.5 font-pixel text-[8px] text-[#F6C453]"
+            >
+              CLEAR FOCUS
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function ArcadeScene({
+  worldTime,
+  showWireframes = false,
+  isTransitioning = false,
+  activeProjectId = null,
+  onActiveProjectChange,
+  onRetreatToSmartVillage,
+  onAdvanceToHome,
+  onPanelOpenChange,
+}: ArcadeSceneProps) {
+  const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(
+    () =>
+      CABINET_SLOTS.some((slot) => slot.projectId === activeProjectId)
+        ? (activeProjectId as ProjectId)
+        : null
+  );
+  const [hoveredSlotId, setHoveredSlotId] = useState<ProjectId | null>(null);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [selectedSkillCat, setSelectedSkillCat] = useState<
+    SkillCategoryId | 'all'
+  >('all');
+  const [ahmedWaving, setAhmedWaving] = useState(false);
+
+  const waveTimerRef = useRef<number | null>(null);
+
+  const isDay = worldTime === 'day';
+  const modalOpen = selectedProjectId !== null || skillsOpen;
+
+  const selectedProject =
+    selectedProjectId !== null
+      ? PORTFOLIO_DATA.projects.find((p) => p.id === selectedProjectId) ?? null
+      : null;
+
+  const selectedSlotIndex =
+    selectedProjectId !== null
+      ? CABINET_SLOTS.findIndex((s) => s.projectId === selectedProjectId)
+      : -1;
+  const selectedSlot =
+    selectedSlotIndex >= 0 ? CABINET_SLOTS[selectedSlotIndex] : null;
+  const hoveredSlot =
+    hoveredSlotId !== null
+      ? CABINET_SLOTS.find((s) => s.projectId === hoveredSlotId) ?? null
+      : null;
+
+  useEffect(() => {
+    onPanelOpenChange?.(modalOpen);
+  }, [modalOpen, onPanelOpenChange]);
+
+  useEffect(() => {
+    onActiveProjectChange?.(selectedProjectId);
+  }, [selectedProjectId, onActiveProjectChange]);
+
+  useEffect(() => {
+    return () => {
+      if (waveTimerRef.current !== null) {
+        window.clearTimeout(waveTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleOpenCabinet = useCallback(
+    (projectId: ProjectId) => {
+      if (isTransitioning) return;
+      audioEngine.playCoin();
+      setSkillsOpen(false);
+      setSelectedProjectId(projectId);
+    },
+    [isTransitioning]
+  );
+
+  const hotspots = useMemo<readonly WalkHotspot[]>(
+    () =>
+      CABINET_SLOTS.map((slot) => ({
+        id: slot.projectId,
+        x: slot.centerX,
+        radius: 6,
+        label: slot.shortLabel,
+        onInteract: () => handleOpenCabinet(slot.projectId),
+      })),
+    [handleOpenCabinet]
+  );
+
+  const walk = useStageWalkController({
+    initialX: 44,
+    minX: 10,
+    maxX: 90,
+    enabled: !modalOpen && !isTransitioning,
+    hotspots,
+  });
+
+  const handleCloseModals = useCallback(() => {
+    audioEngine.playSelect();
+    setSelectedProjectId(null);
+    setSkillsOpen(false);
+  }, []);
+
+  const handleOpenSkills = useCallback(() => {
+    if (isTransitioning) return;
+    audioEngine.playSelect();
+    setSelectedProjectId(null);
+    setSkillsOpen(true);
+  }, [isTransitioning]);
+
+  const handleStepCabinet = useCallback(
+    (delta: -1 | 1) => {
+      if (selectedSlotIndex < 0) return;
+      const nextIndex =
+        (selectedSlotIndex + delta + CABINET_SLOTS.length) %
+        CABINET_SLOTS.length;
+      const nextSlot = CABINET_SLOTS[nextIndex];
+      if (nextSlot) {
+        walk.walkTo(nextSlot.centerX);
+        handleOpenCabinet(nextSlot.projectId);
+      }
+    },
+    [selectedSlotIndex, handleOpenCabinet, walk]
+  );
+
+  const handleWaveAhmed = useCallback(() => {
+    if (isTransitioning) return;
+    audioEngine.playCoin();
+    setAhmedWaving(true);
+    if (waveTimerRef.current !== null) {
+      window.clearTimeout(waveTimerRef.current);
+    }
+    waveTimerRef.current = window.setTimeout(() => {
+      setAhmedWaving(false);
+    }, 1150);
+  }, [isTransitioning]);
+
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        handleCloseModals();
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (selectedProjectId !== null && event.key === 'ArrowLeft') {
+        event.preventDefault();
+        handleStepCabinet(-1);
+      } else if (selectedProjectId !== null && event.key === 'ArrowRight') {
+        event.preventDefault();
+        handleStepCabinet(1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen, selectedProjectId, handleCloseModals, handleStepCabinet]);
+
+  const camera: CameraTransform = selectedSlot
+    ? {
+        scale: 1.24,
+        xPercent: (50 - selectedSlot.centerX) * 0.18,
+        yPercent: -3,
+        originX: `${selectedSlot.centerX}%`,
+        originY: '62%',
+      }
+    : hoveredSlot
+      ? {
+          scale: 1.035,
+          xPercent: (50 - hoveredSlot.centerX) * 0.04,
+          yPercent: -0.5,
+          originX: `${hoveredSlot.centerX}%`,
+          originY: '62%',
+        }
+      : {
+          scale: 1,
+          xPercent: 0,
+          yPercent: 0,
+          originX: '50%',
+          originY: '58%',
+        };
+
+  const totalSkillsCount = PORTFOLIO_DATA.skills.reduce(
+    (sum, group) => sum + group.items.length,
+    0
+  );
+
+  const visibleSkillGroups =
+    selectedSkillCat === 'all'
+      ? PORTFOLIO_DATA.skills
+      : PORTFOLIO_DATA.skills.filter((g) => g.id === selectedSkillCat);
+
+  return (
+    <SceneViewport
+      darkPlateSrc="/assets/arcade-night.webp"
+      lightPlateSrc="/assets/arcade-day.webp"
+      isLightMode={isDay}
+      atmosphere={isDay ? 'day' : 'night'}
+      showWireframes={showWireframes}
+      sceneLabel="03 // ARCADE LAB"
+      camera={camera}
+      stageOverlay={
+        <div className="relative w-full h-full">
+          {/* SKILLS LOADOUT wall console button centered above cabinets */}
+          {!modalOpen ? (
+            <div
+              className="absolute z-20"
+              style={{
+                left: '50%',
+                top: '34.5%',
+                transform: 'translate3d(-50%, -50%, 0)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={handleOpenSkills}
+                disabled={isTransitioning}
+                className="pixel-bezel-warm pixel-btn min-h-[44px] min-w-[44px] px-3.5 py-2 flex items-center gap-2 whitespace-nowrap cursor-pointer text-[#fff8e7] shadow-[0_0_18px_rgba(246,196,83,0.45)] hover:shadow-[0_0_24px_rgba(246,196,83,0.85)]"
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 bg-[#38D399] shrink-0 pixel-led-blink"
+                />
+                <span className="text-[#F6C453]">
+                  <PixelLoadoutIcon />
+                </span>
+                <span className="font-pixel text-[9px] sm:text-[10px] tracking-wider leading-none">
+                  SKILLS LOADOUT
+                </span>
+                <span className="font-mono text-[10px] px-1.5 py-0.5 bg-[#0c101b] border border-[#3c4866] text-[#38D399]">
+                  {totalSkillsCount}
+                </span>
+              </button>
+            </div>
+          ) : null}
+
+          {/* 7 Interactive Glowing Arcade Cabinet Hitboxes */}
+          {CABINET_SLOTS.map((slot) => {
+            const project = PORTFOLIO_DATA.projects.find(
+              (p) => p.id === slot.projectId
+            );
+            if (!project) return null;
+
+            const isHovered = hoveredSlotId === slot.projectId;
+            const isSelected = selectedProjectId === slot.projectId;
+            const isWalkNearby = walk.nearestHotspot?.id === slot.projectId;
+            const isActive = isHovered || isSelected || isWalkNearby;
+
+            return (
+              <button
+                key={slot.projectId}
+                type="button"
+                onClick={() => {
+                  walk.walkTo(slot.centerX);
+                  handleOpenCabinet(slot.projectId);
+                }}
+                onMouseEnter={() => {
+                  setHoveredSlotId(slot.projectId);
+                  walk.walkTo(slot.centerX);
+                }}
+                onMouseLeave={() =>
+                  setHoveredSlotId((prev) =>
+                    prev === slot.projectId ? null : prev
+                  )
+                }
+                onFocus={() => {
+                  setHoveredSlotId(slot.projectId);
+                  walk.walkTo(slot.centerX);
+                }}
+                onBlur={() =>
+                  setHoveredSlotId((prev) =>
+                    prev === slot.projectId ? null : prev
+                  )
+                }
+                disabled={isTransitioning}
+                aria-label={`Inspect cabinet ${slot.code}: ${project.title}`}
+                className="group absolute z-10 min-h-[44px] min-w-[44px] bg-transparent p-0 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#F6C453]"
+                style={{
+                  left: `${slot.leftPercent}%`,
+                  top: '45.6%',
+                  width: `${slot.widthPercent}%`,
+                  height: '35.2%',
+                }}
+              >
+                {/* Glowing cabinet outline frame */}
+                <span
+                  aria-hidden="true"
+                  className={`absolute inset-0 transition-all duration-150 ${
+                    isActive ? '' : 'pixel-beacon-pulse'
+                  }`}
+                  style={{
+                    border: `${isActive ? 3 : 2}px solid ${
+                      isActive ? '#FFF4CF' : slot.accent
+                    }`,
+                    backgroundColor: isActive
+                      ? 'rgba(255, 248, 224, 0.12)'
+                      : 'rgba(11, 14, 23, 0.04)',
+                    boxShadow: isActive
+                      ? `0 0 22px ${slot.glowRgba}, inset 0 0 14px ${slot.glowRgba}`
+                      : `0 0 10px ${slot.glowRgba}`,
+                  }}
+                />
+
+                {/* Always-visible crisp pixel project title marquee badge */}
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-5 left-1/2 -translate-x-1/2 w-[96%] px-1 py-1 border-2 flex items-center justify-center gap-1 whitespace-nowrap overflow-hidden z-20 transition-colors"
+                  style={{
+                    backgroundColor: isActive ? slot.accent : '#0c111e',
+                    borderColor: isActive ? '#FFF4CF' : slot.accent,
+                    color: isActive ? '#0b0e17' : '#fff8e7',
+                    boxShadow: isActive
+                      ? `0 0 12px ${slot.glowRgba}, 2px 2px 0 #05070d`
+                      : '2px 2px 0 #05070d',
+                  }}
+                >
+                  <span
+                    className="hidden lg:inline-block w-1.5 h-1.5 shrink-0"
+                    style={{
+                      backgroundColor: isActive ? '#0b0e17' : slot.accent,
+                    }}
+                  />
+                  <span className="font-pixel text-[5.5px] sm:text-[6.5px] md:text-[7.5px] lg:text-[8px] leading-none tracking-tight truncate">
+                    {slot.shortLabel}
+                  </span>
+                </span>
+
+                {/* Active / Hover floating CRT action cue */}
+                {!modalOpen && isActive ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-12 left-1/2 -translate-x-1/2 pixel-bezel-warm px-2 py-0.5 flex items-center gap-1 whitespace-nowrap pointer-events-none z-30"
+                  >
+                    <span
+                      className="font-pixel text-[7px] tracking-wider"
+                      style={{ color: slot.accent }}
+                    >
+                      {slot.code}
+                    </span>
+                    <span className="font-mono text-[9px] text-[#fff8e7]">
+                      INSPECT [ENTER]
+                    </span>
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+
+          {/* Ahmed walking & standing on the grated floor walkway (hidden during stage transitions) */}
+          {!isTransitioning ? (
+            <div
+              className="absolute z-20 flex flex-col items-center gap-1.5"
+              style={{
+                left: `${walk.x}%`,
+                bottom: '2.8%',
+                transform: 'translate3d(-50%, 0, 0)',
+              }}
+            >
+              {!modalOpen && walk.nearestHotspot ? (
+                <InteractPrompt
+                  label={walk.nearestHotspot.label}
+                  onActivate={walk.nearestHotspot.onInteract}
+                />
+              ) : null}
+
+              <button
+                type="button"
+                onClick={handleWaveAhmed}
+                aria-label="Wave to Ahmed on the Arcade Lab walkway"
+                title="Click Ahmed to wave | Use A/D or Arrow keys to walk"
+                className="min-h-[44px] min-w-[44px] bg-transparent border-0 p-0 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#F6C453]"
+              >
+                <PixelCharacter
+                  isWalking={walk.isWalking}
+                  isWaving={ahmedWaving}
+                  flipX={walk.facingLeft}
+                  scalePreset="arcade"
+                  height="clamp(185px, 29vh, 285px)"
+                />
+              </button>
+            </div>
+          ) : null}
+        </div>
+      }
+    >
+      {/* Stage World Tag */}
+      <div className="absolute top-3 left-3 z-20 pointer-events-none hidden sm:flex items-center gap-2 pixel-bezel px-3 py-2">
+        <span className="font-pixel text-[9px] px-1.5 py-0.5 bg-[#38D399] text-[#0c1412]">
+          WORLD 1-3
+        </span>
+        <span className="font-arcade text-xs text-[#fff8e7] uppercase tracking-wide">
+          ARCADE LAB // 7 CABINETS
+        </span>
+      </div>
+
+      {/* Desktop Walk Controls Hint */}
+      {!modalOpen ? (
+        <div className="hidden sm:flex absolute left-4 bottom-5 z-20 pointer-events-none pixel-bezel px-2.5 py-1.5 items-center gap-2 bg-[#0f1422]/90">
+          <span className="font-pixel text-[8px] text-[#F6C453]">A/D / ARROWS</span>
+          <span className="font-mono text-[10px] text-[#cbd5e8]">WALK</span>
+          <span className="text-[#4a5572]">|</span>
+          <span className="font-pixel text-[8px] text-[#38D399]">ENTER</span>
+          <span className="font-mono text-[10px] text-[#cbd5e8]">INSPECT</span>
+        </div>
+      ) : null}
+
+      {/* Mobile Quick-Select Cabinet Strip (ensures all 7 cabinets reachable on narrow screens) */}
+      {!modalOpen ? (
+        <div className="md:hidden fixed inset-x-2 bottom-[118px] z-20 pointer-events-auto">
+          <div className="pixel-bezel p-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
+            {CABINET_SLOTS.map((slot) => (
+              <button
+                key={slot.projectId}
+                type="button"
+                onClick={() => handleOpenCabinet(slot.projectId)}
+                className="pixel-btn min-h-[44px] min-w-[44px] px-2.5 flex items-center gap-1.5 shrink-0 font-pixel text-[8px] whitespace-nowrap"
+                style={{ borderColor: slot.accent }}
+              >
+                <span style={{ color: slot.accent }}>{slot.code}</span>
+                <span>{slot.shortLabel}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={handleOpenSkills}
+              className="pixel-btn-active min-h-[44px] min-w-[44px] px-2.5 shrink-0 font-pixel text-[8px] whitespace-nowrap"
+            >
+              SKILLS
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Glowing Left-Edge Navigation Cue: Return to Smart Village */}
+      {!modalOpen ? (
+        <div className="absolute left-3 sm:left-5 bottom-16 sm:bottom-16 z-20 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => {
+              if (isTransitioning) return;
+              audioEngine.playSelect();
+              onRetreatToSmartVillage();
+            }}
+            disabled={isTransitioning}
+            className="pixel-bezel pixel-btn min-h-[44px] min-w-[44px] px-3 py-2.5 flex items-center gap-2 text-[#e8e1d1] border-[#70B5FF]/80 shadow-[0_0_16px_rgba(112,181,255,0.35)] hover:shadow-[0_0_24px_rgba(112,181,255,0.7)]"
+          >
+            <span className="text-[#70B5FF]">
+              <PixelArrowLeftIcon />
+            </span>
+            <BusIcon size={15} className="text-[#70B5FF]" />
+            <span className="font-pixel text-[9px] tracking-wider leading-tight">
+              BACK: SMART VILLAGE
+            </span>
+          </button>
+        </div>
+      ) : null}
+
+      {/* Glowing Right-Edge Navigation Cue: Continue to Home (apartment transition) */}
+      {!modalOpen ? (
+        <div className="absolute right-3 sm:right-5 bottom-4 sm:bottom-6 z-20 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => {
+              if (isTransitioning) return;
+              audioEngine.playSelect();
+              onAdvanceToHome();
+            }}
+            disabled={isTransitioning}
+            className="pixel-bezel-warm pixel-btn min-h-[44px] min-w-[44px] px-3.5 py-2.5 flex items-center gap-2.5 text-[#fff8e7] shadow-[0_0_20px_rgba(246,196,83,0.45)] hover:shadow-[0_0_28px_rgba(246,196,83,0.85)] pixel-edge-cue-glow"
+          >
+            <HomeIcon size={16} className="text-[#F6C453]" />
+            <span className="font-pixel text-[9px] sm:text-[10px] tracking-wider leading-tight text-left">
+              NEXT: HEAD HOME
+            </span>
+            <span className="text-[#F6C453]">
+              <PixelArrowRightIcon />
+            </span>
+          </button>
+        </div>
+      ) : null}
+
+      {/* CRT Cabinet Inspector Modal */}
+      <AnimatePresence>
+        {selectedProject && selectedSlot ? (
+          <motion.div
+            key="crt-inspector-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-40 pointer-events-auto bg-[#06080f]/75 flex items-center justify-center p-2.5 sm:p-5 pt-36 sm:pt-20"
+            onClick={handleCloseModals}
+          >
+            <motion.section
+              key={`crt-inspector-${selectedProject.id}`}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="crt-inspector-title"
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(event) => event.stopPropagation()}
+              className="w-full max-w-4xl max-h-[84dvh] overflow-y-auto pixel-bezel-warm bg-[#0f1422]/98 p-4 sm:p-6 text-[#f4efe3]"
+              style={{ borderColor: selectedSlot.accent }}
+            >
+              {/* CRT Marquee Header */}
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b-2 border-[#2a344d]">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className="font-pixel text-[9px] px-2 py-1 text-[#0b0e17]"
+                      style={{ backgroundColor: selectedSlot.accent }}
+                    >
+                      CABINET {selectedSlot.code} / 07
+                    </span>
+                    <span className="font-mono text-xs text-[#9aa6c1] uppercase">
+                      {selectedProject.subtitle}
+                    </span>
+                  </div>
+                  <h2
+                    id="crt-inspector-title"
+                    className="font-arcade text-xl sm:text-2xl text-[#fff8e7] leading-tight"
+                  >
+                    {selectedProject.title}
+                  </h2>
+                </div>
+
+                {/* Prev / Next Cabinet + Close */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleStepCabinet(-1)}
+                    aria-label="Previous arcade cabinet"
+                    title="Previous cabinet (Left Arrow)"
+                    className="pixel-btn min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center text-[#F6C453]"
+                  >
+                    <PixelArrowLeftIcon />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStepCabinet(1)}
+                    aria-label="Next arcade cabinet"
+                    title="Next cabinet (Right Arrow)"
+                    className="pixel-btn min-h-[44px] min-w-[44px] px-2.5 flex items-center justify-center text-[#F6C453]"
+                  >
+                    <PixelArrowRightIcon />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloseModals}
+                    className="pixel-btn min-h-[44px] min-w-[44px] px-3 font-pixel text-[9px] text-[#F6C453]"
+                  >
+                    EXIT [ESC]
+                  </button>
+                </div>
+              </div>
+
+              {/* CRT Screen Overview Body */}
+              <div className="mt-4 space-y-5">
+                <p className="font-sans text-xs sm:text-sm text-[#e2e8f5] leading-relaxed">
+                  {selectedProject.summary}
+                </p>
+
+                {/* Metrics Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {selectedProject.metrics.map((metric) => (
+                    <div
+                      key={metric.label}
+                      className="pixel-bezel bg-[#0a0e19] p-3"
+                    >
+                      <p className="font-pixel text-[8px] text-[#8f9cb8] uppercase">
+                        {metric.label}
+                      </p>
+                      <p
+                        className="mt-1.5 font-mono text-xs sm:text-sm font-semibold"
+                        style={{ color: selectedSlot.accent }}
+                      >
+                        {metric.value}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Bitboy 8-Game Cartridge Roster (when present) */}
+                {selectedProject.games && selectedProject.games.length > 0 ? (
+                  <div className="pixel-bezel bg-[#0a0f1a] p-3">
+                    <p className="font-pixel text-[9px] text-[#4ADE80] mb-2">
+                      BUILT-IN 8-GAME CARTRIDGE LIBRARY
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedProject.games.map((game, idx) => (
+                        <span
+                          key={game}
+                          className="px-2 py-1 bg-[#121a2b] border border-[#2c4438] font-mono text-[11px] text-[#d5f9e2]"
+                        >
+                          0{idx + 1}. {game}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Stack Badges + External Links */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedProject.stack.map((tech) => (
+                      <span
+                        key={tech}
+                        className="px-2.5 py-1 bg-[#0b101c] border-2 border-[#2d3752] font-mono text-[11px] text-[#b4c8f0]"
+                      >
+                        {tech}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {selectedProject.githubUrl ? (
+                      <a
+                        href={selectedProject.githubUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => audioEngine.playSelect()}
+                        className="pixel-btn min-h-[44px] min-w-[44px] px-3.5 flex items-center gap-2 font-pixel text-[9px] text-[#fff8e7]"
+                      >
+                        <PixelCodeIcon />
+                        <span>GITHUB</span>
+                        <PixelExternalLinkIcon />
+                      </a>
+                    ) : null}
+
+                    {selectedProject.liveUrl ? (
+                      <a
+                        href={selectedProject.liveUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => audioEngine.playSelect()}
+                        className="pixel-btn-active min-h-[44px] min-w-[44px] px-3.5 flex items-center gap-2 font-pixel text-[9px]"
+                      >
+                        <ArcadeIcon size={14} className="text-[#111521]" />
+                        <span>LIVE DEMO</span>
+                        <PixelExternalLinkIcon />
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Interactive Mini-Widget Mount */}
+                <div data-widget-slot={selectedProject.widgetType}>
+                  {selectedProject.id === 'bitboy' ? (
+                    <BitboyGames />
+                  ) : (
+                    <ProjectWidget widgetType={selectedProject.widgetType} />
+                  )}
+                </div>
+
+                {/* Architecture Nodes & Edges */}
+                <div className="space-y-2.5 pt-2 border-t-2 border-[#26304a]">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-pixel text-[10px] text-[#70B5FF] tracking-wider">
+                      ARCHITECTURE BLUEPRINT
+                    </h3>
+                    <span className="font-mono text-[11px] text-[#8f9cb8]">
+                      {selectedProject.archNodes.length} NODES //{' '}
+                      {selectedProject.archEdges.length} LINKS
+                    </span>
+                  </div>
+                  <ArchitectureGraph project={selectedProject} />
+                </div>
+
+                {/* Engineering Trade-offs */}
+                <div className="space-y-2.5 pt-2 border-t-2 border-[#26304a]">
+                  <h3 className="font-pixel text-[10px] text-[#F6C453] tracking-wider">
+                    ENGINEERING TRADE-OFFS
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {selectedProject.tradeoffs.map((tradeoff) => (
+                      <article
+                        key={tradeoff.decision}
+                        className="pixel-bezel bg-[#0b101b] p-3.5 space-y-2"
+                      >
+                        <div>
+                          <p className="font-pixel text-[8px] text-[#38D399]">
+                            CHOSEN DESIGN
+                          </p>
+                          <p className="mt-1 font-arcade text-sm text-[#fff8e7] leading-snug">
+                            {tradeoff.decision}
+                          </p>
+                        </div>
+                        <div className="pt-1.5 border-t border-[#1e273d]">
+                          <p className="font-pixel text-[8px] text-[#f87171]">
+                            OVER ALTERNATIVE
+                          </p>
+                          <p className="mt-0.5 font-mono text-xs text-[#b7c2d9]">
+                            {tradeoff.alternative}
+                          </p>
+                        </div>
+                        <div className="pt-1.5 border-t border-[#1e273d]">
+                          <p className="font-pixel text-[8px] text-[#F6C453]">
+                            RATIONALE
+                          </p>
+                          <p className="mt-0.5 font-sans text-xs text-[#d6deee] leading-relaxed">
+                            {tradeoff.rationale}
+                          </p>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </motion.section>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+
+      {/* RPG Skills Loadout Modal */}
+      <AnimatePresence>
+        {skillsOpen ? (
+          <motion.div
+            key="skills-loadout-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-40 pointer-events-auto bg-[#06080f]/75 flex items-center justify-center p-2.5 sm:p-5 pt-36 sm:pt-20"
+            onClick={handleCloseModals}
+          >
+            <motion.section
+              key="skills-loadout-panel"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="skills-loadout-title"
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(event) => event.stopPropagation()}
+              className="w-full max-w-3xl max-h-[84dvh] overflow-y-auto pixel-bezel-warm bg-[#101524]/98 p-4 sm:p-6 text-[#f4efe3]"
+            >
+              {/* Header */}
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b-2 border-[#2f384e]">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-[#F6C453]">
+                    <PixelLoadoutIcon />
+                    <span className="font-pixel text-[9px] tracking-wider">
+                      RPG EQUIPMENT RACK // {totalSkillsCount} EQUIPPED SKILLS
+                    </span>
+                  </div>
+                  <h2
+                    id="skills-loadout-title"
+                    className="font-arcade text-xl sm:text-2xl text-[#fff8e7]"
+                  >
+                    Technical Skills Loadout
+                  </h2>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCloseModals}
+                  className="pixel-btn min-h-[44px] min-w-[44px] px-3 font-pixel text-[9px] text-[#F6C453]"
+                >
+                  CLOSE [ESC]
+                </button>
+              </div>
+
+              {/* Category Filter Tabs */}
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioEngine.playSelect();
+                    setSelectedSkillCat('all');
+                  }}
+                  className={`min-h-[44px] min-w-[44px] px-3 font-pixel text-[9px] ${
+                    selectedSkillCat === 'all'
+                      ? 'pixel-btn-active'
+                      : 'pixel-btn'
+                  }`}
+                >
+                  ALL ({totalSkillsCount})
+                </button>
+                {PORTFOLIO_DATA.skills.map((group) => (
+                  <button
+                    key={group.id}
+                    type="button"
+                    onClick={() => {
+                      audioEngine.playSelect();
+                      setSelectedSkillCat(group.id);
+                    }}
+                    className={`min-h-[44px] min-w-[44px] px-3 flex items-center gap-1.5 font-pixel text-[9px] ${
+                      selectedSkillCat === group.id
+                        ? 'pixel-btn-active'
+                        : 'pixel-btn'
+                    }`}
+                  >
+                    <SkillCategoryBadgeIcon category={group.id} />
+                    <span>{group.title.toUpperCase()}</span>
+                  </button>
+                ))}
+              </div>
+
+              {/* Skill Racks */}
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {visibleSkillGroups.map((group, groupIdx) => {
+                  const accents = ['#F6C453', '#70B5FF', '#38D399', '#FB923C'];
+                  const accent = accents[groupIdx % accents.length];
+
+                  return (
+                    <div
+                      key={group.id}
+                      className="pixel-bezel bg-[#0b0f1b] p-3.5 space-y-3"
+                      style={{ borderColor: accent }}
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#232d45]">
+                        <div
+                          className="flex items-center gap-2"
+                          style={{ color: accent }}
+                        >
+                          <SkillCategoryBadgeIcon category={group.id} />
+                          <h3 className="font-pixel text-[10px] tracking-wider uppercase">
+                            {group.title}
+                          </h3>
+                        </div>
+                        <span className="font-mono text-[11px] text-[#9aa6c1]">
+                          {group.items.length} SLOTS
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {group.items.map((skill) => (
+                          <span
+                            key={skill}
+                            className="px-2.5 py-1.5 bg-[#12192b] border-2 border-[#2a3550] font-mono text-xs text-[#e8eefb]"
+                          >
+                            {skill}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Footer */}
+              <div className="mt-5 pt-4 border-t-2 border-[#2f384e] flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={handleCloseModals}
+                  className="pixel-btn min-h-[44px] min-w-[44px] px-4 font-pixel text-[10px]"
+                >
+                  RETURN TO CABINETS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCloseModals();
+                    onAdvanceToHome();
+                  }}
+                  className="pixel-btn-active min-h-[44px] min-w-[44px] px-4 flex items-center gap-2 font-pixel text-[10px]"
+                >
+                  <HomeIcon size={15} className="text-[#111521]" />
+                  <span>HEAD HOME</span>
+                </button>
+              </div>
+            </motion.section>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </SceneViewport>
+  );
+}
