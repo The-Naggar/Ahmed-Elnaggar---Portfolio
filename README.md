@@ -92,36 +92,6 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for Architecture Decision Records (ADRs
 
 ---
 
-## Local Development
-
-**Prerequisites:** Node.js 18+ and npm.
-
-```bash
-git clone git@github.com:The-Naggar/Portfolio_game.git
-cd Portfolio_game
-npm install
-npm run dev
-```
-
-### Scripts
-
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Start Vite development server (`http://localhost:5173`) |
-| `npm run typecheck` | Run strict TypeScript check (`tsc --noEmit`) |
-| `npm run build` | Typecheck and build production bundle into `dist/` |
-| `npm run preview` | Preview production build locally |
-
----
-
-## Deploying to Vercel
-
-This repository is pre-configured with [`vercel.json`](./vercel.json) and manual vendor chunking in [`vite.config.ts`](./vite.config.ts):
-
-1. Import `The-Naggar/Portfolio_game` in the Vercel dashboard (Framework Preset: **Vite**, Build Command: `npm run build`, Output Directory: `dist` are auto-detected).
-2. Deploy—static assets under `/assets/*` are served with immutable cache headers and SPA routes fall back to `index.html`.
-
----
 
 ## Contact
 
