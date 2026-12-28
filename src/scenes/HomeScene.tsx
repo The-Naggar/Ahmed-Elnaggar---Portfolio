@@ -1282,6 +1282,7 @@ export function HomeScene({
                       flipX={walk.facingLeft}
                       scalePreset="home"
                       height="clamp(195px, 31vh, 300px)"
+                      physics={walk}
                     />
                   </button>
                 </div>
@@ -1721,8 +1722,9 @@ export function HomeScene({
                               TypeScript/React web applications.
                             </p>
                             <p>
-                              In industry and student robotics, he built 23
-                              multi-role screens for NurseryLink at{' '}
+                              In industry and student robotics, he architected
+                              the system design and owned the entire frontend of
+                              NurseryLink at{' '}
                               <strong>{experience[0]?.organization}</strong> and
                               develops autonomous trajectory planning pipelines
                               with{' '}

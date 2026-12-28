@@ -9,7 +9,7 @@ An interactive 16-bit 2.5D pixel-art portfolio built with React, TypeScript, Tai
 | World | Stage | Highlights |
 | --- | --- | --- |
 | `WORLD 1-1` | **Cairo University — CUFE** | Sunset / Sky Blue campus toggle, top-floor Computer Engineering department hotspot, Dean's Recognition List (Top 60 / 2,000), coursework, and certifications (GCI World, DEPI, CS50, Udemy). |
-| `WORLD 1-2` | **Smart Village** | Day / Night tech-park plaza with reactive fountain and path-planning spline overlay; details software engineering experience at **OGTech** (NurseryLink, 23 screens) and **CUERT Autonomous** (Path Planning Team). |
+| `WORLD 1-2` | **Smart Village** | Day / Night tech-park plaza with reactive fountain and path-planning spline overlay; details software engineering experience at **OGTech** (NurseryLink — system design & full frontend architecture) and **CUERT Autonomous** (Path Planning Team). |
 | `WORLD 1-3` | **Arcade Lab** | Seven interactive CRT cabinets with live architecture blueprints, trade-off logs, playable mini-widgets, and a 36-item Skills Loadout modal. |
 | `WORLD 1-4` | **Cairo Home** | Walkable apartment with a retro green-phosphor CRT workstation and a 1st-person POV reading mode for *Al-Naggar Daily* (Page 1 profile, Page 2 one-click contact & CV links) with unified foreground pixel hands. |
 

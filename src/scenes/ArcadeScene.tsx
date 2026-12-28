@@ -292,6 +292,438 @@ function SkillCategoryBadgeIcon({ category }: { category: SkillCategoryId }) {
   }
 }
 
+interface ArchBoxRect {
+  readonly id: string;
+  readonly cx: number;
+  readonly cy: number;
+  readonly w: number;
+  readonly h: number;
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+interface ArchLabelRect {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+type ArchPortDir = 'right' | 'left' | 'down' | 'up';
+
+interface RoutedArchEdge {
+  readonly from: string;
+  readonly to: string;
+  readonly label?: string;
+  readonly dashed?: boolean;
+  readonly dir: ArchPortDir;
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+  readonly pathD: string;
+  readonly motionD: string;
+  readonly labelX: number;
+  readonly labelY: number;
+  readonly pillW: number;
+  readonly pillH: number;
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly needsLeader: boolean;
+}
+
+const ARCH_VB_W = 840;
+const ARCH_VB_H = 310;
+const ARCH_BOX_H = 52;
+const ARCH_LABEL_H = 16;
+
+function computeArchBoxW(label: string, sublabel?: string): number {
+  const maxChars = Math.max(label.length, sublabel?.length ?? 0);
+  return Math.round(Math.max(134, Math.min(176, maxChars * 7.2 + 28)));
+}
+
+function rectsOverlapWithPad(
+  a: ArchLabelRect,
+  b: ArchLabelRect,
+  pad: number
+): boolean {
+  return !(
+    a.right + pad <= b.left ||
+    a.left - pad >= b.right ||
+    a.bottom + pad <= b.top ||
+    a.top - pad >= b.bottom
+  );
+}
+
+function renderPixelArrowhead(
+  x: number,
+  y: number,
+  dir: ArchPortDir,
+  fill: string
+) {
+  switch (dir) {
+    case 'right':
+      return (
+        <>
+          <rect x={x - 2} y={y - 1} width="2" height="2" fill={fill} />
+          <rect x={x - 4} y={y - 2} width="2" height="4" fill={fill} />
+          <rect x={x - 6} y={y - 3} width="2" height="6" fill={fill} />
+        </>
+      );
+    case 'left':
+      return (
+        <>
+          <rect x={x} y={y - 1} width="2" height="2" fill={fill} />
+          <rect x={x + 2} y={y - 2} width="2" height="4" fill={fill} />
+          <rect x={x + 4} y={y - 3} width="2" height="6" fill={fill} />
+        </>
+      );
+    case 'down':
+      return (
+        <>
+          <rect x={x - 1} y={y - 2} width="2" height="2" fill={fill} />
+          <rect x={x - 2} y={y - 4} width="4" height="2" fill={fill} />
+          <rect x={x - 3} y={y - 6} width="6" height="2" fill={fill} />
+        </>
+      );
+    case 'up':
+      return (
+        <>
+          <rect x={x - 1} y={y} width="2" height="2" fill={fill} />
+          <rect x={x - 2} y={y + 2} width="4" height="2" fill={fill} />
+          <rect x={x - 3} y={y + 4} width="6" height="2" fill={fill} />
+        </>
+      );
+  }
+}
+
+function buildArchLayout(project: ArcadeProject): {
+  nodeRects: ArchBoxRect[];
+  rectById: Map<string, ArchBoxRect>;
+  routedEdges: RoutedArchEdge[];
+} {
+  const nodeRects: ArchBoxRect[] = project.archNodes.map((node) => {
+    const cx = Math.round(20 + (node.x / 100) * 800);
+    const cy = Math.round(24 + (node.y / 100) * 262);
+    const w = computeArchBoxW(node.label, node.sublabel);
+    const h = ARCH_BOX_H;
+    const left = Math.round(cx - w / 2);
+    const top = Math.round(cy - h / 2);
+    return {
+      id: node.id,
+      cx,
+      cy,
+      w,
+      h,
+      left,
+      right: left + w,
+      top,
+      bottom: top + h,
+    };
+  });
+
+  const rectById = new Map(nodeRects.map((r) => [r.id, r]));
+
+  interface PreliminaryEdge {
+    index: number;
+    from: string;
+    to: string;
+    label?: string;
+    dashed?: boolean;
+    dir: ArchPortDir;
+    fromRect: ArchBoxRect;
+    toRect: ArchBoxRect;
+  }
+
+  const prelim: PreliminaryEdge[] = [];
+  project.archEdges.forEach((edge, index) => {
+    const fromRect = rectById.get(edge.from);
+    const toRect = rectById.get(edge.to);
+    if (!fromRect || !toRect) return;
+
+    const sameColumn =
+      Math.abs(toRect.cx - fromRect.cx) < (fromRect.w + toRect.w) / 2;
+    let dir: ArchPortDir = 'right';
+    if (sameColumn && toRect.top - fromRect.bottom >= 20) {
+      dir = 'down';
+    } else if (sameColumn && fromRect.top - toRect.bottom >= 20) {
+      dir = 'up';
+    } else if (toRect.cx < fromRect.cx && fromRect.left - toRect.right >= 16) {
+      dir = 'left';
+    }
+
+    prelim.push({
+      index,
+      from: edge.from,
+      to: edge.to,
+      label: edge.label,
+      dashed: edge.dashed,
+      dir,
+      fromRect,
+      toRect,
+    });
+  });
+
+  // Assign spread port offsets when multiple edges share the same side of a box
+  const outOffsets = new Map<number, number>();
+  const inOffsets = new Map<number, number>();
+
+  const outGroups = new Map<string, PreliminaryEdge[]>();
+  const inGroups = new Map<string, PreliminaryEdge[]>();
+
+  for (const item of prelim) {
+    const outKey = `${item.from}:${item.dir}`;
+    const inKey = `${item.to}:${item.dir}`;
+    const outList = outGroups.get(outKey) ?? [];
+    outList.push(item);
+    outGroups.set(outKey, outList);
+
+    const inList = inGroups.get(inKey) ?? [];
+    inList.push(item);
+    inGroups.set(inKey, inList);
+  }
+
+  for (const group of outGroups.values()) {
+    if (group.length <= 1) continue;
+    const isHoriz = group[0].dir === 'right' || group[0].dir === 'left';
+    group.sort((a, b) =>
+      isHoriz ? a.toRect.cy - b.toRect.cy : a.toRect.cx - b.toRect.cx
+    );
+    const span = isHoriz ? 18 : 28;
+    group.forEach((item, idx) => {
+      const offset = Math.round(
+        ((idx / (group.length - 1)) - 0.5) * span
+      );
+      outOffsets.set(item.index, offset);
+    });
+  }
+
+  for (const group of inGroups.values()) {
+    if (group.length <= 1) continue;
+    const isHoriz = group[0].dir === 'right' || group[0].dir === 'left';
+    group.sort((a, b) =>
+      isHoriz ? a.fromRect.cy - b.fromRect.cy : a.fromRect.cx - b.fromRect.cx
+    );
+    const span = isHoriz ? 18 : 28;
+    group.forEach((item, idx) => {
+      const offset = Math.round(
+        ((idx / (group.length - 1)) - 0.5) * span
+      );
+      inOffsets.set(item.index, offset);
+    });
+  }
+
+  const placedLabels: ArchLabelRect[] = [];
+  const routedEdges: RoutedArchEdge[] = [];
+
+  for (const item of prelim) {
+    const { fromRect, toRect, dir } = item;
+    const outOff = outOffsets.get(item.index) ?? 0;
+    const inOff = inOffsets.get(item.index) ?? 0;
+
+    let x1 = fromRect.right;
+    let y1 = fromRect.cy + outOff;
+    let x2 = toRect.left;
+    let y2 = toRect.cy + inOff;
+
+    if (dir === 'left') {
+      x1 = fromRect.left;
+      x2 = toRect.right;
+    } else if (dir === 'down') {
+      x1 = fromRect.cx + outOff;
+      y1 = fromRect.bottom;
+      x2 = toRect.cx + inOff;
+      y2 = toRect.top;
+    } else if (dir === 'up') {
+      x1 = fromRect.cx + outOff;
+      y1 = fromRect.top;
+      x2 = toRect.cx + inOff;
+      y2 = toRect.bottom;
+    }
+
+    let pathD = '';
+    let motionD = '';
+    let anchorX = Math.round((x1 + x2) / 2);
+    let anchorY = Math.round((y1 + y2) / 2);
+
+    if (dir === 'right' || dir === 'left') {
+      if (Math.abs(y1 - y2) <= 2) {
+        y2 = y1;
+      }
+      const endX = dir === 'right' ? x2 - 4 : x2 + 4;
+      if (y1 === y2) {
+        pathD = `M ${x1} ${y1} H ${endX}`;
+        motionD = `M ${x1} ${y1} H ${x2}`;
+        anchorY = y1;
+      } else {
+        const midX = Math.round((x1 + x2) / 2);
+        pathD = `M ${x1} ${y1} H ${midX} V ${y2} H ${endX}`;
+        motionD = `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`;
+        anchorX = midX;
+      }
+    } else {
+      if (Math.abs(x1 - x2) <= 2) {
+        x2 = x1;
+      }
+      const endY = dir === 'down' ? y2 - 4 : y2 + 4;
+      if (x1 === x2) {
+        pathD = `M ${x1} ${y1} V ${endY}`;
+        motionD = `M ${x1} ${y1} V ${y2}`;
+        anchorX = x1;
+      } else {
+        const midY = Math.round((y1 + y2) / 2);
+        pathD = `M ${x1} ${y1} V ${midY} H ${x2} V ${endY}`;
+        motionD = `M ${x1} ${y1} V ${midY} H ${x2} V ${y2}`;
+        anchorY = midY;
+      }
+    }
+
+    const pillW = item.label ? Math.ceil(item.label.length * 6.2 + 12) : 0;
+    const pillH = ARCH_LABEL_H;
+    let labelX = anchorX;
+    let labelY = anchorY;
+
+    if (item.label) {
+      const candidates: Array<{ x: number; y: number }> = [];
+      if (dir === 'right' || dir === 'left') {
+        if (y1 === y2) {
+          candidates.push(
+            { x: anchorX, y: y1 },
+            { x: anchorX, y: y1 - 16 },
+            { x: anchorX, y: y1 + 16 },
+            { x: anchorX, y: y1 - 38 },
+            { x: anchorX, y: y1 + 38 },
+            { x: anchorX, y: y1 - 48 },
+            { x: anchorX, y: y1 + 48 }
+          );
+          for (const dx of [-24, 24, -48, 48]) {
+            for (const dy of [0, -16, 16, -38, 38, -54, 54]) {
+              candidates.push({ x: anchorX + dx, y: y1 + dy });
+            }
+          }
+        } else {
+          const midX = anchorX;
+          const leg1X = Math.round((x1 + midX) / 2);
+          const leg2X = Math.round((midX + x2) / 2);
+          const outer1 = y1 < y2 ? -15 : 15;
+          const outer2 = y2 < y1 ? -15 : 15;
+          candidates.push(
+            { x: midX, y: anchorY },
+            { x: leg1X, y: y1 + outer1 },
+            { x: leg2X, y: y2 + outer2 },
+            { x: midX, y: y1 + outer1 },
+            { x: midX, y: y2 + outer2 },
+            { x: leg1X, y: y1 - outer1 },
+            { x: leg2X, y: y2 - outer2 }
+          );
+          for (const base of [
+            { x: midX, y: anchorY },
+            { x: leg1X, y: y1 },
+            { x: leg2X, y: y2 },
+          ]) {
+            for (const dx of [0, -24, 24, -48, 48]) {
+              for (const dy of [0, -16, 16, -36, 36, -52, 52]) {
+                candidates.push({ x: base.x + dx, y: base.y + dy });
+              }
+            }
+          }
+        }
+      } else {
+        candidates.push(
+          { x: anchorX, y: anchorY },
+          { x: anchorX + 56, y: anchorY },
+          { x: anchorX - 56, y: anchorY },
+          { x: anchorX, y: anchorY - 15 },
+          { x: anchorX, y: anchorY + 15 }
+        );
+        for (const dx of [0, 48, -48, 84, -84]) {
+          for (const dy of [0, -15, 15, -28, 28]) {
+            candidates.push({ x: anchorX + dx, y: anchorY + dy });
+          }
+        }
+      }
+
+      // Deterministic grid fallback across the schematic canvas
+      for (let r = 16; r <= 240; r += 16) {
+        for (const [sx, sy] of [
+          [0, -1],
+          [0, 1],
+          [-1, 0],
+          [1, 0],
+          [-1, -1],
+          [1, -1],
+          [-1, 1],
+          [1, 1],
+        ]) {
+          candidates.push({
+            x: anchorX + sx * r,
+            y: anchorY + sy * Math.round(r * 0.7),
+          });
+        }
+      }
+
+      for (const cand of candidates) {
+        const cx = Math.round(cand.x);
+        const cy = Math.round(cand.y);
+        const candRect: ArchLabelRect = {
+          left: cx - pillW / 2,
+          right: cx + pillW / 2,
+          top: cy - pillH / 2,
+          bottom: cy + pillH / 2,
+        };
+        if (
+          candRect.left < 6 ||
+          candRect.right > ARCH_VB_W - 6 ||
+          candRect.top < 6 ||
+          candRect.bottom > ARCH_VB_H - 6
+        ) {
+          continue;
+        }
+        const hitsNode = nodeRects.some((nr) =>
+          rectsOverlapWithPad(candRect, nr, 5)
+        );
+        if (hitsNode) continue;
+        const hitsLabel = placedLabels.some((lr) =>
+          rectsOverlapWithPad(candRect, lr, 5)
+        );
+        if (hitsLabel) continue;
+
+        labelX = cx;
+        labelY = cy;
+        placedLabels.push(candRect);
+        break;
+      }
+    }
+
+    const distFromAnchor = Math.hypot(labelX - anchorX, labelY - anchorY);
+
+    routedEdges.push({
+      from: item.from,
+      to: item.to,
+      label: item.label,
+      dashed: item.dashed,
+      dir,
+      x1,
+      y1,
+      x2,
+      y2,
+      pathD,
+      motionD,
+      labelX,
+      labelY,
+      pillW,
+      pillH,
+      anchorX,
+      anchorY,
+      needsLeader: distFromAnchor > 22 && y1 === y2,
+    });
+  }
+
+  return { nodeRects, rectById, routedEdges };
+}
+
 function ArchitectureGraph({ project }: { project: ArcadeProject }) {
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
 
@@ -299,12 +731,45 @@ function ArchitectureGraph({ project }: { project: ArcadeProject }) {
     setFocusedNodeId(null);
   }, [project.id]);
 
-  const nodeById = new Map(project.archNodes.map((n) => [n.id, n]));
+  const nodeById = useMemo(
+    () => new Map(project.archNodes.map((n) => [n.id, n])),
+    [project.archNodes]
+  );
+
+  const layout = useMemo(() => buildArchLayout(project), [project]);
+
   const focusedNode = focusedNodeId ? nodeById.get(focusedNodeId) ?? null : null;
+
+  const connectedNodeIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!focusedNodeId) return ids;
+    ids.add(focusedNodeId);
+    for (const edge of project.archEdges) {
+      if (edge.from === focusedNodeId) ids.add(edge.to);
+      if (edge.to === focusedNodeId) ids.add(edge.from);
+    }
+    return ids;
+  }, [focusedNodeId, project.archEdges]);
+
+  const incomingEdges = useMemo(
+    () =>
+      focusedNode
+        ? project.archEdges.filter((e) => e.to === focusedNode.id)
+        : [],
+    [focusedNode, project.archEdges]
+  );
+
+  const outgoingEdges = useMemo(
+    () =>
+      focusedNode
+        ? project.archEdges.filter((e) => e.from === focusedNode.id)
+        : [],
+    [focusedNode, project.archEdges]
+  );
 
   return (
     <div className="space-y-2.5">
-      <div className="relative bg-[#090d16] border-2 border-[#2a344d] p-2 overflow-hidden">
+      <div className="relative bg-[#090d16] border-2 border-[#2a344d] p-2.5 overflow-hidden">
         {/* Layer Legend */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-[#1f283e]">
           <span className="font-pixel text-[8px] text-[#9aa6c1] tracking-wider">
@@ -329,16 +794,16 @@ function ArchitectureGraph({ project }: { project: ArcadeProject }) {
         </div>
 
         <svg
-          viewBox="0 0 640 230"
+          viewBox={`0 0 ${ARCH_VB_W} ${ARCH_VB_H}`}
           shapeRendering="crispEdges"
-          className="w-full h-auto min-h-[175px] pixelated"
+          className="w-full h-auto min-h-[195px] pixelated"
           role="img"
           aria-label={`${project.title} architecture diagram`}
         >
-          {/* Subtle pixel grid background */}
+          {/* Subtle 16-bit PCB / RTL grid background */}
           <defs>
             <pattern
-              id={`arch-grid-${project.id}`}
+              id={`arch-grid-minor-${project.id}`}
               width="20"
               height="20"
               patternUnits="userSpaceOnUse"
@@ -346,72 +811,101 @@ function ArchitectureGraph({ project }: { project: ArcadeProject }) {
               <path
                 d="M 20 0 L 0 0 0 20"
                 fill="none"
-                stroke="#182034"
+                stroke="#131a2b"
+                strokeWidth="1"
+              />
+            </pattern>
+            <pattern
+              id={`arch-grid-major-${project.id}`}
+              width="80"
+              height="80"
+              patternUnits="userSpaceOnUse"
+            >
+              <rect
+                width="80"
+                height="80"
+                fill={`url(#arch-grid-minor-${project.id})`}
+              />
+              <path
+                d="M 80 0 L 0 0 0 80"
+                fill="none"
+                stroke="#1b253c"
                 strokeWidth="1"
               />
             </pattern>
           </defs>
           <rect
-            width="640"
-            height="230"
-            fill={`url(#arch-grid-${project.id})`}
+            width={ARCH_VB_W}
+            height={ARCH_VB_H}
+            fill={`url(#arch-grid-major-${project.id})`}
           />
 
-          {/* Directed Edge Lines (rendered beneath nodes) */}
-          {project.archEdges.map((edge) => {
-            const from = nodeById.get(edge.from);
-            const to = nodeById.get(edge.to);
-            if (!from || !to) return null;
-
-            const x1 = 44 + (from.x / 100) * 548;
-            const y1 = 26 + (from.y / 100) * 172;
-            const x2 = 44 + (to.x / 100) * 548;
-            const y2 = 26 + (to.y / 100) * 172;
-            const mx = (x1 + x2) / 2;
-            const my = (y1 + y2) / 2;
-
+          {/* Orthogonal Directed Bus Routes (rendered beneath nodes) */}
+          {layout.routedEdges.map((edge) => {
             const isRelated =
               focusedNodeId === null ||
               focusedNodeId === edge.from ||
               focusedNodeId === edge.to;
+            const isFocusedEdge = focusedNodeId !== null && isRelated;
+            const strokeColor = isFocusedEdge ? '#F6C453' : '#5b6c94';
 
             return (
               <g
                 key={`line-${edge.from}-${edge.to}`}
-                opacity={isRelated ? 1 : 0.28}
+                opacity={isRelated ? 1 : 0.22}
               >
-                <line
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  stroke={isRelated && focusedNodeId ? '#F6C453' : '#5b6c94'}
-                  strokeWidth={isRelated && focusedNodeId ? 2.5 : 2}
+                <path
+                  d={edge.pathD}
+                  fill="none"
+                  stroke={strokeColor}
+                  strokeWidth={isFocusedEdge ? 2.5 : 2}
                   strokeDasharray={edge.dashed ? '6 4' : undefined}
                 />
+                {/* Source port solder pad */}
                 <rect
-                  x={mx - 2}
-                  y={my - 2}
+                  x={edge.x1 - 2}
+                  y={edge.y1 - 2}
                   width="4"
                   height="4"
-                  fill="#F6C453"
+                  fill={strokeColor}
                 />
+                {/* Pixel arrowhead at target border port */}
+                {renderPixelArrowhead(edge.x2, edge.y2, edge.dir, strokeColor)}
+                {/* Subtle animated traveling signal-pulse dot */}
+                {isRelated ? (
+                  <rect
+                    x="-2"
+                    y="-2"
+                    width="4"
+                    height="4"
+                    fill={isFocusedEdge ? '#FFF4CF' : '#F6C453'}
+                    opacity={isFocusedEdge ? 1 : 0.72}
+                  >
+                    <animateMotion
+                      dur={isFocusedEdge ? '1.5s' : '2.8s'}
+                      repeatCount="indefinite"
+                      path={edge.motionD}
+                    />
+                  </rect>
+                ) : null}
               </g>
             );
           })}
 
-          {/* Nodes */}
+          {/* IC / RTL Block Nodes */}
           {project.archNodes.map((node) => {
-            const cx = 44 + (node.x / 100) * 548;
-            const cy = 26 + (node.y / 100) * 172;
-            const boxW = 114;
-            const boxH = 44;
+            const rect = layout.rectById.get(node.id);
+            if (!rect) return null;
             const style = ARCH_LAYER_STYLES[node.layer];
             const isSelected = focusedNodeId === node.id;
+            const isConnected =
+              focusedNodeId !== null && connectedNodeIds.has(node.id);
+            const isDimmed = focusedNodeId !== null && !isConnected;
 
             return (
               <g
                 key={node.id}
+                opacity={isDimmed ? 0.34 : 1}
                 onClick={() => {
                   audioEngine.playSelect();
                   setFocusedNodeId((prev) =>
@@ -432,35 +926,59 @@ function ArchitectureGraph({ project }: { project: ArcadeProject }) {
                   }
                 }}
               >
+                {/* Drop shadow */}
                 <rect
-                  x={cx - boxW / 2 + 3}
-                  y={cy - boxH / 2 + 3}
-                  width={boxW}
-                  height={boxH}
+                  x={rect.left + 3}
+                  y={rect.top + 3}
+                  width={rect.w}
+                  height={rect.h}
                   fill="#05070d"
                 />
+                {/* Main IC block */}
                 <rect
-                  x={cx - boxW / 2}
-                  y={cy - boxH / 2}
-                  width={boxW}
-                  height={boxH}
+                  x={rect.left}
+                  y={rect.top}
+                  width={rect.w}
+                  height={rect.h}
                   fill={style.fill}
-                  stroke={isSelected ? '#FFF4CF' : style.border}
+                  stroke={
+                    isSelected
+                      ? '#FFF4CF'
+                      : isConnected
+                        ? '#F6C453'
+                        : style.border
+                  }
                   strokeWidth={isSelected ? 3 : 2}
                 />
+                {/* Top layer bar */}
                 <rect
-                  x={cx - boxW / 2}
-                  y={cy - boxH / 2}
-                  width={boxW}
+                  x={rect.left}
+                  y={rect.top}
+                  width={rect.w}
                   height={4}
+                  fill={isSelected ? '#FFF4CF' : style.border}
+                />
+                {/* Subtle corner pin accents */}
+                <rect
+                  x={rect.left + 3}
+                  y={rect.bottom - 5}
+                  width="2"
+                  height="2"
+                  fill={style.border}
+                />
+                <rect
+                  x={rect.right - 5}
+                  y={rect.bottom - 5}
+                  width="2"
+                  height="2"
                   fill={style.border}
                 />
                 <text
-                  x={cx}
-                  y={cy - 1}
+                  x={rect.cx}
+                  y={rect.cy - 1}
                   textAnchor="middle"
                   fill="#fff8e7"
-                  fontSize="10"
+                  fontSize="10.5"
                   fontWeight="700"
                   fontFamily="monospace"
                 >
@@ -468,8 +986,8 @@ function ArchitectureGraph({ project }: { project: ArcadeProject }) {
                 </text>
                 {node.sublabel ? (
                   <text
-                    x={cx}
-                    y={cy + 13}
+                    x={rect.cx}
+                    y={rect.cy + 14}
                     textAnchor="middle"
                     fill={style.text}
                     fontSize="8.5"
@@ -482,52 +1000,50 @@ function ArchitectureGraph({ project }: { project: ArcadeProject }) {
             );
           })}
 
-          {/* Edge Labels (rendered on top of nodes with slight offset to prevent occlusion) */}
+          {/* Zero-Overlap Edge Label Pills */}
           <g className="pointer-events-none">
-            {project.archEdges.map((edge) => {
+            {layout.routedEdges.map((edge) => {
               if (!edge.label) return null;
-              const from = nodeById.get(edge.from);
-              const to = nodeById.get(edge.to);
-              if (!from || !to) return null;
-
-              const x1 = 44 + (from.x / 100) * 548;
-              const y1 = 26 + (from.y / 100) * 172;
-              const x2 = 44 + (to.x / 100) * 548;
-              const y2 = 26 + (to.y / 100) * 172;
-              const mx = (x1 + x2) / 2;
-              const my = (y1 + y2) / 2;
-
-              const isSteepDownRight = x2 - x1 > 10 && y2 - y1 > 35;
-              const labelX = isSteepDownRight ? mx + 30 : mx;
-              const labelY = isSteepDownRight ? my - 2 : my - 10;
-              const pillW = edge.label.length * 6.2 + 10;
-
               const isRelated =
                 focusedNodeId === null ||
                 focusedNodeId === edge.from ||
                 focusedNodeId === edge.to;
+              const isFocusedEdge = focusedNodeId !== null && isRelated;
 
               return (
                 <g
                   key={`label-${edge.from}-${edge.to}`}
-                  opacity={isRelated ? 1 : 0.35}
+                  opacity={isRelated ? 1 : 0.25}
                 >
+                  {edge.needsLeader ? (
+                    <line
+                      x1={edge.anchorX}
+                      y1={edge.anchorY}
+                      x2={edge.labelX}
+                      y2={
+                        edge.labelY < edge.anchorY
+                          ? edge.labelY + edge.pillH / 2
+                          : edge.labelY - edge.pillH / 2
+                      }
+                      stroke={isFocusedEdge ? '#F6C453' : '#3d4c73'}
+                      strokeWidth="1"
+                      strokeDasharray="2 2"
+                    />
+                  ) : null}
                   <rect
-                    x={labelX - pillW / 2}
-                    y={labelY - 8}
-                    width={pillW}
-                    height="15"
+                    x={edge.labelX - edge.pillW / 2}
+                    y={edge.labelY - edge.pillH / 2}
+                    width={edge.pillW}
+                    height={edge.pillH}
                     fill="#0b0f1b"
-                    stroke={
-                      isRelated && focusedNodeId ? '#F6C453' : '#354366'
-                    }
+                    stroke={isFocusedEdge ? '#F6C453' : '#354366'}
                     strokeWidth="1.2"
                   />
                   <text
-                    x={labelX}
-                    y={labelY + 2.5}
+                    x={edge.labelX}
+                    y={edge.labelY + 3}
                     textAnchor="middle"
-                    fill="#dce5f7"
+                    fill={isFocusedEdge ? '#FFF4CF' : '#dce5f7'}
                     fontSize="9"
                     fontFamily="monospace"
                   >
@@ -577,29 +1093,61 @@ function ArchitectureGraph({ project }: { project: ArcadeProject }) {
         </div>
 
         {focusedNode ? (
-          <div className="mt-2 pt-2 border-t border-[#1f283e] flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-            <div className="flex items-center gap-2">
-              <span
-                className="px-1.5 py-0.5 font-pixel text-[8px] text-[#111521]"
-                style={{
-                  backgroundColor: ARCH_LAYER_STYLES[focusedNode.layer].border,
-                }}
-              >
-                {ARCH_LAYER_STYLES[focusedNode.layer].tag}
-              </span>
-              <span className="text-[#fff8e7] font-semibold">
-                {focusedNode.label}
-              </span>
-              {focusedNode.sublabel ? (
-                <span className="text-[#9aa6c1]">
-                  ({focusedNode.sublabel})
+          <div className="mt-2 pt-2 border-t border-[#1f283e] flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono text-xs">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="px-1.5 py-0.5 font-pixel text-[8px] text-[#111521]"
+                  style={{
+                    backgroundColor: ARCH_LAYER_STYLES[focusedNode.layer].border,
+                  }}
+                >
+                  {ARCH_LAYER_STYLES[focusedNode.layer].tag}
                 </span>
+                <span className="text-[#fff8e7] font-semibold">
+                  {focusedNode.label}
+                </span>
+                {focusedNode.sublabel ? (
+                  <span className="text-[#9aa6c1]">
+                    ({focusedNode.sublabel})
+                  </span>
+                ) : null}
+              </div>
+
+              {(incomingEdges.length > 0 || outgoingEdges.length > 0) ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                  {incomingEdges.map((edge) => {
+                    const srcLabel =
+                      nodeById.get(edge.from)?.label ?? edge.from;
+                    return (
+                      <span
+                        key={`in-${edge.from}-${edge.to}`}
+                        className="px-1.5 py-0.5 bg-[#12192b] border border-[#2f3d5f] text-[#bfe0ff]"
+                      >
+                        IN: {srcLabel}
+                        {edge.label ? ` [${edge.label}]` : ''}
+                      </span>
+                    );
+                  })}
+                  {outgoingEdges.map((edge) => {
+                    const dstLabel = nodeById.get(edge.to)?.label ?? edge.to;
+                    return (
+                      <span
+                        key={`out-${edge.from}-${edge.to}`}
+                        className="px-1.5 py-0.5 bg-[#1f1a10] border border-[#614f26] text-[#ffe8a8]"
+                      >
+                        OUT: {edge.label ? `[${edge.label}] -> ` : ''}
+                        {dstLabel}
+                      </span>
+                    );
+                  })}
+                </div>
               ) : null}
             </div>
             <button
               type="button"
               onClick={() => setFocusedNodeId(null)}
-              className="pixel-btn min-h-[44px] min-w-[44px] px-3 py-1.5 font-pixel text-[8px] text-[#F6C453]"
+              className="pixel-btn min-h-[44px] min-w-[44px] px-3 py-1.5 font-pixel text-[8px] text-[#F6C453] shrink-0 self-start sm:self-center"
             >
               CLEAR FOCUS
             </button>
@@ -988,6 +1536,7 @@ export function ArcadeScene({
                   flipX={walk.facingLeft}
                   scalePreset="arcade"
                   height="clamp(185px, 29vh, 285px)"
+                  physics={walk}
                 />
               </button>
             </div>
@@ -1100,7 +1649,7 @@ export function ArcadeScene({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            className="fixed inset-0 z-40 pointer-events-auto bg-[#06080f]/75 flex items-center justify-center p-2.5 sm:p-5 pt-36 sm:pt-20"
+            className="fixed inset-0 z-40 pointer-events-auto bg-[#06080f]/75 flex items-center justify-center px-2.5 pb-2.5 sm:px-5 sm:pb-5 pt-36 lg:pt-20"
             onClick={handleCloseModals}
           >
             <motion.section
@@ -1334,7 +1883,7 @@ export function ArcadeScene({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            className="fixed inset-0 z-40 pointer-events-auto bg-[#06080f]/75 flex items-center justify-center p-2.5 sm:p-5 pt-36 sm:pt-20"
+            className="fixed inset-0 z-40 pointer-events-auto bg-[#06080f]/75 flex items-center justify-center px-2.5 pb-2.5 sm:px-5 sm:pb-5 pt-36 lg:pt-20"
             onClick={handleCloseModals}
           >
             <motion.section
